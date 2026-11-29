@@ -3,7 +3,7 @@ const MAX_HISTORY_MESSAGES = 8;
 const MAX_HISTORY_MESSAGE_CHARS = 1200;
 const MAX_ALICE_TEXT = 1024;
 const TOTAL_RESPONSE_BUDGET_MS = 3600;
-const SERPER_TIMEOUT_MS = 600;
+const TAVILY_TIMEOUT_MS = 600;
 const GEMINI_TIMEOUT_MS = 2500;
 
 const SYSTEM_PROMPT = [
@@ -70,42 +70,48 @@ async function fetchJson(url, options, timeoutMs) {
 }
 
 async function searchWeb(query, timeoutMs) {
-  const key = process.env.SERPER_API_KEY;
+  const key = process.env.TAVILY_API_KEY;
   if (!key || timeoutMs < 150) return "";
 
   try {
     const { response, data } = await fetchJson(
-      "https://google.serper.dev/search",
+      "https://api.tavily.com/search",
       {
         method: "POST",
         headers: {
-          "X-API-KEY": key,
+          "Authorization": `Bearer ${key}`,
           "Content-Type": "application/json"
         },
-        body: JSON.stringify({ q: query, gl: "ru", hl: "ru", num: 3 })
+        body: JSON.stringify({
+          query: String(query).slice(0, 390),
+          search_depth: "ultra-fast",
+          topic: "general",
+          max_results: 3,
+          include_answer: true
+        })
       },
-      Math.min(SERPER_TIMEOUT_MS, timeoutMs)
+      Math.min(TAVILY_TIMEOUT_MS, timeoutMs)
     );
 
     if (!response.ok) {
-      console.warn("Serper request failed with HTTP", response.status);
+      console.warn("Tavily request failed with HTTP", response.status);
       return "";
     }
 
-    const items = (Array.isArray(data.organic) ? data.organic : [])
+    const items = (Array.isArray(data.results) ? data.results : [])
       .slice(0, 3)
       .map((item, i) => {
         const title = String(item.title || "").slice(0, 180);
-        const snippet = String(item.snippet || "").slice(0, 350);
-        const link = String(item.link || "").slice(0, 240);
+        const snippet = String(item.content || "").slice(0, 350);
+        const link = String(item.url || "").slice(0, 240);
         return `${i + 1}. ${title}: ${snippet} ${link}`.trim();
       });
 
-    const answerBox = data.answerBox?.answer || data.answerBox?.snippet;
+    const answerBox = data.answer;
     if (answerBox) items.unshift(`Краткий ответ поисковика: ${String(answerBox).slice(0, 350)}`);
     return items.length ? items.join("\n") : "";
   } catch (error) {
-    console.warn("Serper request did not finish in time; continuing without search.");
+    console.warn("Tavily request did not finish in time; continuing without search.");
     return "";
   }
 }
@@ -194,7 +200,7 @@ export default async function handler(req, res) {
   if (req.method === "GET") {
     return res.status(200).json({
       ok: true,
-      service: "alice-gemini-serper",
+      service: "alice-gemini-tavily",
       message: "Webhook is ready. Yandex Dialogs should send POST requests to /api."
     });
   }
@@ -220,9 +226,9 @@ export default async function handler(req, res) {
 
   try {
     let searchContext = "";
-    if (isSearchIntent(text) && process.env.SERPER_API_KEY) {
-      // Search has a very short budget because Alice expects a response within 4.5 seconds.
-      searchContext = await searchWeb(text, Math.min(SERPER_TIMEOUT_MS, Math.max(0, remainingMs() - 2600)));
+    if (isSearchIntent(text) && process.env.TAVILY_API_KEY) {
+      // Keep search fast because Alice has a strict response deadline.
+      searchContext = await searchWeb(text, Math.min(TAVILY_TIMEOUT_MS, Math.max(0, remainingMs() - 2600)));
     }
 
     const answer = await askGemini(
