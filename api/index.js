@@ -14,14 +14,9 @@ const SYSTEM_PROMPT = [
   "Если не знаешь ответа, честно скажи об этом."
 ].join(" ");
 
-function aliceResponse(text, endSession = false, history = [], session = {}) {
+function aliceResponse(text, endSession = false, history = []) {
   return {
     version: "1.0",
-    session: {
-      session_id: session.session_id,
-      message_id: session.message_id,
-      user_id: session.user_id
-    },
     response: {
       text: fitAliceText(text),
       end_session: endSession
@@ -225,8 +220,7 @@ export default async function handler(req, res) {
     return res.status(200).json(aliceResponse(
       "Привет! Я могу ответить на вопрос или найти актуальную информацию. Что хочешь узнать?",
       false,
-      oldHistory,
-      body.session
+      oldHistory
     ));
   }
 
@@ -250,11 +244,11 @@ export default async function handler(req, res) {
       { role: "model", text: answer.slice(0, MAX_HISTORY_MESSAGE_CHARS) }
     ].slice(-MAX_HISTORY_MESSAGES);
 
-    return res.status(200).json(aliceResponse(answer, false, history, body.session));
+    return res.status(200).json(aliceResponse(answer, false, history));
   } catch (error) {
     const safeError = error?.message === "AbortError" ? "TIME_BUDGET_EXHAUSTED" : error;
     console.warn("Alice webhook returned a fallback response:", safeError?.message || "unknown error");
-    return res.status(200).json(aliceResponse(errorForUser(safeError), false, oldHistory, body.session));
+    return res.status(200).json(aliceResponse(errorForUser(safeError), false, oldHistory));
   }
 }
 
